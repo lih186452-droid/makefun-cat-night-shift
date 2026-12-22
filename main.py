@@ -1,178 +1,310 @@
-import math, random, re
+"""The 3 A.M. Checkout."""
+
+import math
+import random
 from pathlib import Path
+
 from PIL import Image, ImageDraw
 
-rng = random.Random(302)
-ink, orange, cream, brown, teal = '#30263E','#EA9650','#FFE5BA','#91482F','#348D87'
-night, shadow, light = '#253457','#cb683e','#ffbb69'
-im = Image.new('RGB',(2048,2048),'#927280')
-d = ImageDraw.Draw(im)
 
-# Coordinate pairs are corners, C introduces a cubic segment.
-dy = 0
-def draw(fill, spec, w=8, edge=ink):
-    tokens = iter(re.findall(r'C|-?\d+',spec))
-    points = []
-    for t in tokens:
-        if t == 'C':
-            a = points[-1]
-            b,c,e = [(int(next(tokens)),int(next(tokens))) for _ in range(3)]
-            for i in range(1,25):
-                u=i/24
-                v=1-u
-                points.append(tuple(v**3*x+3*v*v*u*y+3*v*u*u*z+u**3*q for x,y,z,q in zip(a,b,c,e)))
-        else:
-            points.append((int(t),int(next(tokens))))
+INK = "#30263E"
+WALL = "#CF9F87"
+WOOD = "#925668"
+NIGHT = "#253457"
+CREAM = "#FFF0CF"
+PAPER = "#FFF9E9"
+ORANGE = "#EA9650"
+RUST = "#B95736"
+PINK = "#E78B81"
+TEAL = "#348D87"
+DARK_TEAL = "#226467"
+MINT = "#9CDEBE"
+SLATE = "#514A63"
+SHADOW = "#D99D79"
+BAR = "#583039"
+canvas = Image.new("RGB", (2048, 2048), WALL)
+pen = ImageDraw.Draw(canvas)
+
+
+def scaled(values):
+    return tuple(round(value * 2) for value in values)
+
+
+def box(bounds, color, radius=10, width=7):
+    pen.rounded_rectangle(
+        scaled(bounds), radius * 2, color, INK, width * 2
+    )
+
+
+def oval(bounds, color, width=0):
+    pen.ellipse(scaled(bounds), color, INK, width * 2)
+
+
+def stroke(points, color=INK, width=7):
+    pixels = [scaled(point) for point in points]
+    pen.line(pixels, color, width * 2, joint="curve")
+    for x, y in (pixels[0], pixels[-1]):
+        pen.ellipse((x - width, y - width, x + width, y + width), color)
+
+
+def path(start, *segments, fill=None, width=7, color=INK):
+    """Join straight endpoints and cubic Bezier segments."""
+    points = [start]
+    for segment in segments:
+        if len(segment) == 2:
+            points.append(segment)
+            continue
+        x, y = points[-1]
+        a, b, c, d, end_x, end_y = segment
+        for step in range(1, 33):
+            t = step / 32
+            u = 1 - t
+            px = u**3 * x + 3*u*u*t*a + 3*u*t*t*c + t**3 * end_x
+            py = u**3 * y + 3*u*u*t*b + 3*u*t*t*d + t**3 * end_y
+            points.append((px, py))
     if fill:
-        points.append(points[0])
-    pts=[]
-    for (x,y),(X,Y) in zip(points,points[1:]):
-        n=1+int(math.hypot(X-x,Y-y)/22)
-        for j in range(n):
-            pts.append((round(2*(x+(X-x)*j/n+rng.uniform(-.65,.65))),round(2*(y+(Y-y)*j/n+rng.uniform(-.65,.65)))))
-    pts.append(pts[0] if fill else tuple(2*i for i in points[-1]))
-    pts=[(x,y+2*dy) for x,y in pts]
-    if fill:
-        d.polygon(pts,fill)
-    if w:
-        d.line(pts,edge,2*w,joint='curve')
-        for x,y in pts:
-            d.ellipse((x-w,y-w,x+w,y+w),edge)
+        points.append(start)
+        pen.polygon([scaled(point) for point in points], fill)
+    if width:
+        stroke(points, color, width)
 
-def line(s,w=6,color=ink):
-    draw(None,s,w,color)
 
-def oval(x,y,a,b,f,w=0):
-    y+=dy
-    d.ellipse(((x-a)*2,(y-b)*2,(x+a)*2,(y+b)*2),f,ink,w*2)
+def draw_background():
+    box((-38, 107, 310, 656), WOOD, 18)
+    box((-30, 128, 290, 632), NIGHT, 8)
+    oval((55, 184, 163, 293), CREAM)
+    oval((89, 161, 186, 266), NIGHT)
+    stars = [(33, 325), (206, 190), (183, 355), (241, 290), (47, 159)]
+    for x, y in stars:
+        path((x, y-12), (x+3, y-3), (x+9, y), (x+3, y+3),
+             (x, y+12), (x-3, y+3), (x-9, y), (x-3, y-3),
+             fill=CREAM, width=0)
+    for x, y in [(84, 390), (234, 404), (154, 169), (36, 236), (177, 295)]:
+        oval((x, y, x+5, y+5), PAPER)
+    for x, y in [(-10, 467), (69, 421), (151, 512), (226, 462)]:
+        box((x, y, x+84, 629), "#414665", 2, 0)
+        for offset in (13, 43):
+            box((x+offset, y+20, x+offset+14, y+42), "#DCA674", 2, 0)
+    box((-20, 619, 329, 650), WOOD)
+    box((76, -55, 757, 75), SLATE, 23)
+    box((94, -21, 739, 57), CREAM, 16)
+    stroke([(120, 29), (711, 29)], PAPER, 16)
+    oval((807, 47, 997, 237), WOOD, 7)
+    oval((819, 59, 985, 225), CREAM, 5)
+    for index in range(12):
+        angle = index * math.pi / 6
+        dx = math.cos(angle)
+        dy = math.sin(angle)
+        length = 56 if index % 3 == 0 else 63
+        stroke([(902+length*dx, 142+length*dy), (902+69*dx, 142+69*dy)], width=5)
+    stroke([(902, 94), (902, 142), (939, 142)], width=9)
+    oval((893, 133, 911, 151), INK)
 
-# Night window
-draw('#595071','-20 73 443 68 431 682 -15 693')
-draw(night,'-20 103 409 100 400 636 -20 640')
-oval(137,229,58,58,'#ffda93')
-oval(161,207,54,55,night)
-for x,y,r in [(57,164,5),(243,203,10),(80,361,10),(217,316,4),(297,131,4),(28,256,4),(278,398,6)]:
-    draw(cream,f'{x} {y-2*r} {x+3} {y-3} {x+r} {y} {x+3} {y+3} {x} {y+2*r} {x-3} {y+3} {x-r} {y} {x-3} {y-3}',0)
-draw('#414871','-10 489 61 489 61 437 163 440 165 509 219 508 222 471 400 464 408 660 -10 660',0)
-for x,y in [(84,462),(124,463),(84,504),(249,492),(26,525)]:
-    draw('#ab8a8d',f'{x} {y} {x+15} {y} {x+15} {y+21} {x} {y+21}',0)
-draw('#c89179','475 15 904 12 1050 337 438 341',0)
-# Shelving
-draw('#504660','730 212 1050 202 1050 700 726 694')
-for x,f in [(773,'#749e9a'),(866,'#c07970'),(963,'#d1a05f')]:
-    draw(f,f'{x} 270 {x+80} 264 {x+73} 296 {x+86} 388 {x+2} 389 {x+6} 309',6)
-    line(f'{x+7} 286 {x+73} 281',4,'#775568')
-    oval(x+41,337,23,22,'#ecd198')
-    line(f'{x+28} 343 {x+51} 331',8,f)
-for x,f in [(757,'#ad7893'),(832,'#739999'),(906,'#739999'),(980,'#c18262')]:
-    draw(f,f'{x} 595 {x} 502 {x+15} 481 {x+15} 453 {x+47} 454 {x+47} 481 {x+61} 502 {x+60} 596',6)
-    draw('#dfbe92',f'{x+2} 519 {x+58} 517 {x+58} 559 {x+3} 561',0)
-    line(f'{x+15} 454 {x+47} 454',13)
-for y in (389,593):
-    draw('#937585',f'720 {y} 1040 {y-6} 1040 {y+20} 720 {y+25}',6)
-oval(887,128,76,76,'#645069',7)
-oval(887,128,62,62,'#f6d5a2',5)
-line('886 83 887 129 922 130',9)
-oval(887,129,8,8,ink)
-draw('#856475','64 -30 812 -20 785 52 94 60')
-draw('#fff3ca','95 10 784 2 762 45 116 52',6)
-# Vest
-draw(teal,'335 719 C342 498 456 484 596 506 C789 515 812 596 843 725')
-draw('#205868','423 551 568 696 687 552 640 512',7)
-draw(cream,'455 544 558 661 651 536',6)
-draw('#63bbb0','397 537 432 649 475 631 564 691 464 533',7)
-draw('#63bbb0','678 526 666 641 624 630 564 691 630 535',7)
-draw(cream,'415 621 505 632 500 670 410 658',6)
-# Counter
-draw('#853f57','-20 694 1050 680 1050 1040 -20 1040')
-draw('#e09c76','-40 705 1050 698 1060 967 -28 978')
-draw(cream,'-120 703 1110 690 1200 935 -120 947')
-oval(578,852,357,61,'#de9f79')
-# Tail
-draw(orange,'777 660 C974 592 1033 806 895 868 C795 914 573 884 481 873 C420 864 388 832 376 817 C365 803 409 799 457 793 C592 783 811 817 854 765 C884 728 828 734 787 752',9)
-draw(shadow,'455 862 C654 869 917 909 959 760 C959 945 531 872 455 862',0)
-draw(light,'405 805 C480 790 563 801 611 799 C526 803 435 824 405 805',0)
-draw(brown,'452 798 C443 813 439 834 440 857 468 868 C466 839 473 815 482 795',0)
-for x in (516,585,654):
-    draw(brown,f'{x} 795 C{x-16} 826 {x-12} 857 {x-7} {875+(x-516)//14} {x+28} {879+(x-516)//14} C{x+21} 844 {x+28} 819 {x+37} 795',0)
-# Head
-dy=-30
-draw(orange,'341 338 C322 283 321 150 347 133 C368 119 462 211 482 232 C533 220 606 227 649 248 C722 232 823 253 838 280 C853 311 776 368 760 383 C774 404 776 430 772 453 795 466 770 480 C799 577 643 617 516 608 C373 601 284 535 311 444 292 435 318 421 C313 389 323 362 341 338')
-draw('#da7968','351 299 C340 260 340 185 356 171 437 244 C399 248 376 269 351 299',6)
-draw('#d97660','693 279 C744 261 792 277 810 290 751 350 C743 328 719 298 693 279',6)
-draw(light,'353 337 C410 210 618 205 715 313 C596 244 435 247 353 337',0)
-for s in ['460 244 C466 277 486 305 504 311 502 233','529 231 C534 272 540 320 560 330 C578 305 584 249 580 232','607 237 601 309 C618 306 641 271 649 253','763 400 693 437 769 431','768 460 703 472 764 494','322 379 378 406 319 407']:
-    draw(brown,s,0)
-draw(cream,'369 513 C428 475 474 517 531 500 C606 488 636 465 743 526 C695 631 414 631 369 513',0)
-# Lids and eye bags
-for x,y in [(453,414),(644,427)]:
-    oval(x,y+24,65,48,'#a06a76')
-    oval(x,y+10,68,49,'#c58b92')
-    oval(x,y,69,46,'#fff2cc',8)
-    oval(x+12,y+29,10,14,ink)
-    draw('#d77844',f'{x-68} {y+6} C{x-71} {y-68} {x+65} {y-56} {x+68} {y+14}',7)
-    line(f'{x-74} {y+6} {x+74} {y+14}',10)
-    line(f'{x-33} {y+76} C{x-14} {y+82} {x+8} {y+83} {x+22} {y+79}',4,brown)
-line('400 338 C432 348 456 344 472 331',8)
-line('613 345 C631 360 656 364 686 358',8)
-draw('#ac5450','522 484 C525 474 561 476 565 487 544 502',7)
-line('517 535 566 538',7)
-for x,y in [(468,510),(488,519),(478,535),(604,518),(625,515),(614,539)]:
-    oval(x,y,4,4,brown)
-for s in ['699 504 C771 489 806 510 840 539','697 524 C770 521 802 556 814 582','389 469 C342 443 265 451 235 490','390 486 C331 473 264 496 247 531']:
-    line(s,6)
-# Supporting paw
-draw(orange,'309 740 C270 719 296 601 305 555 C274 517 290 461 325 452 C353 443 369 461 361 482 C389 469 410 488 401 510 C438 504 452 537 421 555 C369 585 425 731 367 748 C344 756 324 750 309 740')
-line('361 482 C351 487 346 494 344 502',6)
-line('401 510 C388 513 383 519 380 526',6)
-draw(shadow,'305 553 C341 580 378 568 417 552 C384 593 331 597 305 553',0)
-draw(brown,'295 622 346 636 294 650',0)
-# Scanner and paw
-dy=0
-draw(orange,'752 682 C757 614 811 597 856 658 C914 731 853 785 789 768 747 739')
-draw('#45425c','646 641 728 587 835 741 785 774')
-line('716 685 771 744',10,'#918499')
-draw('#75728a','593 661 630 580 C657 536 740 558 764 591 741 664 650 714')
-draw('#454159','650 709 673 631 759 587 739 664',6)
-line('642 594 678 573',8,'#b6b1bc')
-draw(ink,'589 661 617 602 684 635 655 712 589 687')
-line('607 674 644 692',10,'#ff4055')
-draw(orange,'832 660 C796 635 767 646 771 674 C735 672 732 710 749 720 C728 750 778 780 823 768 C894 751 896 687 858 654',8)
-line('771 674 797 687',6)
-line('749 720 781 730',6)
-# Register
-draw('#746179','-18 693 246 666 356 774 359 891 0 912')
-draw('#b29ca0','-15 691 219 685 350 797 -20 814')
-draw('#574963','-20 544 198 533 235 554 257 711 -13 729')
-draw('#9e8d9c','-21 543 197 531 220 702 -10 715')
-draw('#91d8bd','14 567 173 559 184 662 28 670')
-line('42 624 76 583',9,'#d1edcf')
-line('74 640 118 581',9,'#d1edcf')
-draw('#fff0cd','55 540 C85 493 24 444 85 431 176 423 C125 462 200 509 144 534',7)
-line('76 464 140 459',5,'#b99083')
-line('88 487 148 482',5,'#b99083')
-for i in range(2):
-    for j in range(5):
-        x,y=12+j*55+i*23,724+i*38-j*2
-        draw(['#ffdbac','#ffdbac','#ffdbac','#e39a65','#64b1a3'][j],f'{x} {y} {x+40} {y-1} {x+54} {y+23} {x+10} {y+26}',6)
-draw('#473c54','19 840 308 828 311 865 20 875',6)
-line('127 848 207 845',9,'#baa1a1')
-# Beam
-d=ImageDraw.Draw(im,'RGBA')
-draw((255,64,85,48),'607 674 644 692 733 846 462 829',0)
-line('462 829 733 846',21,(255,64,85,75))
-line('462 829 733 846',16,'#ff3047')
-line('464 829 731 846',4,'#fffdf2')
 
-im=im.resize((1024,1024),Image.Resampling.LANCZOS)
-grain=Image.frombytes('L',im.size,rng.randbytes(1024**2)).point(lambda x:128+(x%5-2))
-from PIL import ImageChops
-im=ImageChops.add(im,grain.convert('RGB'),offset=-128)
-for folder in (Path('/output'),Path('output')):
-    try:
-        folder.mkdir(exist_ok=True)
-        im.save(folder/'entry.png',optimize=True)
-        break
-    except OSError:
-        if not folder.is_absolute():
-            raise
+def draw_shelves():
+    colors = ["#C97366", "#E9B45D", "#759787", "#C97D69"]
+    for index, shade in enumerate(colors):
+        x = 727 + 85 * index
+        path((x, 277), (x+79, 273), (x+74, 338), (x+82, 396),
+             (x, 399), (x+5, 336), fill=shade, width=5)
+        stroke([(x+4, 294), (x+76, 291)], width=4)
+        oval((x+17, 312, x+62, 359), CREAM)
+        stroke([(x+29, 341), (x+49, 328)], shade, 9)
+        box((x+21, 454, x+55, 523), shade, 6, 5)
+        box((x+17, 448, x+59, 469), SLATE, 5, 5)
+        box((x+4, 494, x+72, 620), shade, 20, 5)
+        box((x+5, 531, x+71, 587), CREAM, 4, 4)
+        oval((x+24, 545, x+52, 573), shade)
+    for y in (394, 616):
+        box((691, y, 1050, y+30), WOOD, 5)
+        stroke([(704, y+9), (1024, y+9)], "#D78770", 5)
+
+
+def draw_body():
+    path((341, 755), (338, 565, 398, 528, 534, 526),
+         (740, 506, 796, 598, 812, 754), fill=TEAL, width=9)
+    path((445, 564), (545, 692), (652, 568), fill=CREAM)
+    path((443, 558), (416, 642), (478, 634), (545, 692), fill=DARK_TEAL)
+    path((650, 555), (690, 619), (619, 624), (545, 692), fill=DARK_TEAL)
+    stroke([(545, 694), (545, 746)], width=6)
+    path((424, 661), (512, 652), (516, 693), (428, 702), fill=CREAM, width=6)
+
+
+def draw_eye(x, y):
+    path((x-62, y+18), (x-54, y+75, x+45, y+75, x+61, y+15),
+         fill="#B78FA4", width=5)
+    path((x-64, y+4), (x-55, y+61, x+57, y+57, x+64, y+4),
+         fill=CREAM)
+    oval((x-7, y+2, x+27, y+42), INK)
+    path((x-69, y+17), (x-63, y-79, x+57, y-79, x+67, y+22),
+         fill="#DF8045", width=7)
+    stroke([(x-72, y+17), (x+70, y+22)], width=10)
+    path((x-31, y-23), (x-13, y-31, x+9, y-30, x+25, y-21),
+         color=RUST, width=4)
+    path((x-42, y+60), (x-27, y+69, x-9, y+70, x+4, y+69), width=4)
+
+
+def draw_cat_head():
+    path((331, 375), (310, 300, 318, 167, 349, 137),
+         (373, 119, 455, 209, 478, 239),
+         (553, 220, 662, 239, 706, 291),
+         (749, 319, 782, 390, 778, 456),
+         (800, 562, 683, 603, 554, 601),
+         (391, 607, 277, 546, 331, 375), fill=ORANGE, width=10)
+    path((353, 326), (340, 282, 343, 206, 359, 183),
+         (383, 195, 415, 240, 428, 263),
+         (397, 273, 373, 301, 353, 326), fill=PINK, width=6)
+    path((638, 264), (682, 223, 774, 237, 843, 307),
+         (863, 333, 794, 385, 764, 390),
+         (740, 320, 701, 291, 638, 264), fill=ORANGE, width=9)
+    path((704, 280), (747, 276, 793, 303, 810, 323),
+         (807, 338, 783, 351, 767, 355),
+         (754, 327, 735, 302, 704, 280), fill=PINK, width=5)
+    for x, y, depth in [(481, 244, 60), (537, 238, 86), (595, 242, 58)]:
+        path((x-20, y), (x-16, y+depth, x+12, y+depth, x+20, y),
+             fill=RUST, width=0)
+    for y in (443, 486):
+        path((772, y), (695, y+10, 699, y+29, 772, y+25),
+             fill=RUST, width=0)
+        path((325, y), (392, y+5, 398, y+23, 325, y+26),
+             fill=RUST, width=0)
+    path((407, 550), (404, 499, 481, 485, 548, 502),
+         (646, 479, 712, 525, 676, 573),
+         (622, 603, 449, 609, 407, 550), fill=CREAM, width=0)
+    draw_eye(447, 413)
+    draw_eye(650, 417)
+    path((391, 353), (419, 352, 451, 337, 468, 322), width=10)
+    path((629, 326), (646, 344, 682, 354, 704, 355), width=10)
+    path((527, 498), (531, 489, 566, 489, 570, 498),
+         (572, 505, 555, 519, 549, 519),
+         (542, 519, 525, 505, 527, 498), fill="#AF625D", width=6)
+    stroke([(549, 520), (549, 540)], width=6)
+    stroke([(510, 540), (589, 542)], width=7)
+    for x in (465, 617):
+        for dx, dy in [(0, 0), (17, -5), (10, 14)]:
+            oval((x+dx, 519+dy, x+dx+6, 525+dy), BAR)
+    for offset in (0, 23):
+        path((685, 513+offset), (750, 514+offset, 791, 540+offset, 811, 565+offset), width=5)
+        path((410, 508+offset), (345, 509+offset, 296, 530+offset, 264, 566+offset), width=5)
+
+
+def draw_counter():
+    box((-30, 718, 1057, 1011), CREAM, 4, 9)
+    box((-30, 957, 1062, 1060), "#803F4C", 6, 9)
+    stroke([(0, 978), (1024, 978)], "#AB6159", 9)
+    oval((48, 768, 444, 846), SHADOW)
+    oval((679, 741, 949, 799), SHADOW)
+
+
+def draw_supporting_paw():
+    path((272, 734), (265, 679, 310, 627, 305, 571),
+         (273, 498, 309, 454, 339, 477),
+         (357, 456, 385, 479, 380, 503),
+         (422, 503, 422, 555, 389, 582),
+         (378, 634, 415, 710, 393, 746),
+         (371, 782, 283, 779, 272, 734), fill=ORANGE, width=9)
+    path((339, 477), (349, 484, 350, 497, 347, 508), width=6)
+    path((380, 503), (380, 510, 377, 520, 373, 525), width=6)
+    for y in (627, 663):
+        path((309, y), (369, y+2, 360, y+19, 302, y+23), fill=RUST, width=0)
+
+
+def draw_till():
+    path((96, 582), (88, 503), (85, 475, 65, 469, 48, 466),
+         (141, 457), (187, 452, 195, 496, 192, 578), fill=PAPER)
+    stroke([(110, 490), (137, 486), (161, 488)], width=4)
+    stroke([(116, 510), (145, 507), (168, 508)], width=4)
+    box((49, 537, 272, 706), SLATE, 18, 9)
+    box((68, 558, 253, 637), MINT, 9)
+    stroke([(103, 615), (133, 578)], PAPER, 9)
+    stroke([(134, 615), (164, 578)], PAPER, 6)
+    box((21, 730, 330, 825), SLATE, 12, 9)
+    path((25, 736), (51, 657), (270, 657), (325, 736), fill="#807187")
+    for row in range(2):
+        for column in range(6):
+            x = 63 + 37 * column - row * 6
+            y = 669 + row * 29
+            shade = CREAM
+            if column == 5:
+                shade = ORANGE
+            elif column == 4:
+                shade = MINT
+            box((x, y, x+29, y+21), shade, 5, 4)
+    box((48, 754, 302, 804), "#665A71", 8, 5)
+    box((107, 772, 248, 785), INK, 6, 0)
+
+
+def draw_tail():
+    oval((291, 836, 954, 945), SHADOW)
+    path((786, 691), (903, 644, 1004, 706, 968, 827),
+         (931, 949, 660, 939, 484, 923),
+         (394, 915, 341, 893, 308, 863),
+         (290, 843, 317, 832, 357, 839),
+         (507, 855, 784, 830, 833, 788),
+         (874, 756, 829, 741, 783, 750), fill=ORANGE, width=10)
+    for x, thickness in [(475, 26), (531, 36), (600, 24), (653, 39)]:
+        top = 842 - (x-475) * 0.07
+        bottom = 920 + (x-475) * 0.032
+        path((x, top), (x+thickness, top-3),
+             (x+thickness-13, top+25, x+thickness-10, bottom-21, x+thickness, bottom),
+             (x, bottom), (x-12, bottom-27, x-11, top+25, x, top),
+             fill=BAR, width=0)
+
+
+def draw_tail_and_scanner():
+    draw_tail()
+    path((742, 626), (822, 600, 906, 673, 868, 744),
+         (850, 777, 780, 790, 737, 754), fill=ORANGE, width=9)
+    path((670, 650), (734, 615), (815, 740),
+         (820, 765, 778, 782, 764, 766), fill=SLATE, width=9)
+    path((709, 699), (728, 655, 795, 643, 815, 680),
+         (839, 717, 773, 764, 735, 748),
+         (711, 746, 698, 723, 709, 699), fill=ORANGE, width=8)
+    path((714, 735), (715, 720, 725, 710, 745, 704), width=6)
+    path((739, 748), (740, 737, 750, 727, 765, 722), width=6)
+    light = ImageDraw.Draw(canvas, "RGBA")
+    beam = [(607, 684), (683, 713), (721, 866), (418, 887)]
+    light.polygon([scaled(point) for point in beam], (255, 78, 78, 68))
+    path((578, 665), (610, 590), (625, 563, 658, 565, 684, 578),
+         (740, 605), (763, 622, 739, 667, 692, 716), fill=SLATE, width=10)
+    path((582, 645), (705, 690), (691, 729), (566, 683), fill=INK)
+    stroke([(591, 669), (678, 701)], "#E57575", 10)
+    stroke([(635, 594), (679, 609)], "#96899B", 9)
+    line = [(418, 887), (721, 866)]
+    stroke(line, "#FF263D", 15)
+    stroke(line, PAPER, 4)
+
+
+def add_grain(image):
+    rng = random.Random(300)
+    pixels = image.load()
+    for _ in range(105000):
+        x = rng.randrange(1024)
+        y = rng.randrange(1024)
+        change = rng.choice((-6, -4, 4, 6))
+        pixels[x, y] = tuple(value + change for value in pixels[x, y])
+
+
+def main():
+    draw_background()
+    draw_shelves()
+    draw_body()
+    draw_cat_head()
+    draw_counter()
+    draw_supporting_paw()
+    draw_till()
+    draw_tail_and_scanner()
+    image = canvas.resize((1024, 1024), Image.Resampling.LANCZOS)
+    add_grain(image)
+    for directory in (Path("/output"), Path("output")):
+        try:
+            directory.mkdir(exist_ok=True)
+            image.save(directory / "entry.png", optimize=True)
+            return
+        except OSError:
+            if not directory.is_absolute():
+                raise
+
+
+if __name__ == "__main__":
+    main()
