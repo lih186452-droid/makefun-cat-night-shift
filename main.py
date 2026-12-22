@@ -1,4 +1,4 @@
-"""The 3 A.M. Checkout. All measurements on the drawing board are in print pixels."""
+"""The 3 A.M. Checkout. All measurements are in finished poster units."""
 
 import math
 import random
@@ -7,398 +7,398 @@ import zlib
 from pathlib import Path
 
 
-HUE_INK = 0x30263E
-HUE_TAIL = 0xEA9650
-HUE_VEST = 0x348D87
-HUE_MILK = 0xFFF0CD
-HUE_MOON = 0xFFE39A
-HUE_SKY = 0x253457
-HUE_WALL = 0xD7AA7F
-HUE_ROSE = 0xF48B81
-HUE_RUST = 0xCA5940
-HUE_HONEY = 0xE9AC39
-HUE_FUR = 0xAB4F30
-HUE_COCOA = 0x773D35
-HUE_SLATE = 0x596078
-HUE_EDGE = 0x85879A
-HUE_SHADOW = 0xDAB183
-HUE_LASER = 0xFF4055
-HUE_PAPER = 0xFFFCED
+HUE_INK = bytes.fromhex("30263E")
+HUE_TAIL = bytes.fromhex("EA9650")
+HUE_VEST = bytes.fromhex("348D87")
+HUE_MILK = bytes.fromhex("FFF0CA")
+HUE_PAPER = bytes.fromhex("FFFAE4")
+HUE_SKY = bytes.fromhex("253457")
+HUE_WALL = bytes.fromhex("E9B989")
+HUE_TRIM = bytes.fromhex("A66051")
+HUE_GOLD = bytes.fromhex("F6BC48")
+HUE_RUST = bytes.fromhex("D96045")
+HUE_EAR = bytes.fromhex("F48B81")
+HUE_TABBY = bytes.fromhex("AA5038")
+HUE_BARS = bytes.fromhex("673740")
+HUE_BAGS = bytes.fromhex("BB93AF")
+HUE_SLATE = bytes.fromhex("70677D")
+HUE_EDGE = bytes.fromhex("49455F")
+HUE_MINT = bytes.fromhex("87DFCB")
+HUE_SHADOW = bytes.fromhex("E2B78E")
+HUE_BEAM = bytes.fromhex("FF4055")
+HUE_POOL = bytes.fromhex("FFBAB1")
 
 
 class Sheet:
-    """Store twice the print resolution until the last coat of ink dries."""
+    """Keep two samples along each axis until the ink has dried."""
 
     def __init__(self):
         self.row_pitch = 2048 * 3
-        self.pigment = bytearray(2048 * self.row_pitch)
+        self.pigment_map = bytearray(self.row_pitch * 2048)
 
-    def wash_span(self, sample_row, start_edge, stop_edge, tint):
-        first_sample = max(0, round(start_edge * 2))
-        after_sample = min(2048, round(stop_edge * 2))
-        if first_sample >= after_sample:
+    def wash_span(self, sample_row, first_sample, after_sample, hue_mix):
+        start_column = max(0, round(first_sample))
+        stop_column = min(2048, round(after_sample))
+        if stop_column <= start_column:
             return
-        row_origin = sample_row * self.row_pitch
-        byte_start = row_origin + first_sample * 3
-        byte_stop = row_origin + after_sample * 3
-        self.pigment[byte_start:byte_stop] = tint.to_bytes(3, "big") * (after_sample - first_sample)
+        first_byte = sample_row * self.row_pitch + start_column * 3
+        run_length = stop_column - start_column
+        self.pigment_map[first_byte:first_byte + 3 * run_length] = hue_mix * run_length
 
-    def box_wash(self, west, north, east, south, tint):
-        for sample_row in range(max(0, round(2 * north)), min(2048, round(2 * south))):
-            self.wash_span(sample_row, west, east, tint)
+    def poly_wash(self, hue_mix, *corners_xy):
+        """Pair crossings at the middle of each sample row."""
+        scaled_path = [(2 * pos_x, 2 * pos_y) for pos_x, pos_y in corners_xy]
+        path_edges = list(zip(scaled_path[-1:] + scaled_path[:-1], scaled_path))
+        row_limits = [pos_y for pos_x, pos_y in scaled_path]
+        first_row = max(0, math.floor(min(row_limits)))
+        after_row = min(2048, math.ceil(max(row_limits)))
+        for sample_row in range(first_row, after_row):
+            probe_y = sample_row + 0.5
+            cross_list = []
+            for (from_x, from_y), (to_x, to_y) in path_edges:
+                if (from_y > probe_y) != (to_y > probe_y):
+                    fraction_along = (probe_y - from_y) / (to_y - from_y)
+                    cross_list.append(from_x + fraction_along * (to_x - from_x))
+            cross_list.sort()
+            for left_edge, right_edge in zip(cross_list[::2], cross_list[1::2]):
+                self.wash_span(sample_row, left_edge, right_edge, hue_mix)
 
-    def poly_wash(self, outline, tint):
-        """Pair crossings at sample centres, counting a shared vertex only once."""
-        first_row = max(0, round(2 * min(vertex[1] for vertex in outline)))
-        final_row = min(2048, round(2 * max(vertex[1] for vertex in outline)))
-        segments = list(zip(outline, outline[1:] + outline[:1]))
-        for sample_row in range(first_row, final_row):
-            cut_level = sample_row / 2 + 0.25
-            crossings = []
-            for (west_x, west_y), (east_x, east_y) in segments:
-                if (west_y > cut_level) != (east_y > cut_level):
-                    fraction = (cut_level - west_y) / (east_y - west_y)
-                    crossings.append(west_x + fraction * (east_x - west_x))
-            crossings.sort()
-            for cut_index in range(0, len(crossings), 2):
-                self.wash_span(sample_row, crossings[cut_index], crossings[cut_index + 1], tint)
+    def oval_wash(self, centre_x, centre_y, radius_x, radius_y, hue_mix):
+        first_row = max(0, round(2 * (centre_y - radius_y)))
+        after_row = min(2048, round(2 * (centre_y + radius_y)))
+        for sample_row in range(first_row, after_row):
+            relative_y = (sample_row + 0.5 - 2 * centre_y) / (2 * radius_y)
+            half_run = 2 * radius_x * math.sqrt(max(0, 1 - relative_y ** 2))
+            self.wash_span(sample_row, centre_x * 2 - half_run, centre_x * 2 + half_run, hue_mix)
 
-    def oval_wash(self, axis_x, axis_y, reach_x, reach_y, tint):
-        first_row = max(0, round((axis_y - reach_y) * 2))
-        final_row = min(2048, round((axis_y + reach_y) * 2))
-        for sample_row in range(first_row, final_row):
-            relative_y = (sample_row / 2 + 0.25 - axis_y) / reach_y
-            chord_half = reach_x * math.sqrt(max(0, 1 - relative_y ** 2))
-            self.wash_span(sample_row, axis_x - chord_half, axis_x + chord_half, tint)
+    def disc_wash(self, centre_x, centre_y, disc_radius, hue_mix):
+        self.oval_wash(centre_x, centre_y, disc_radius, disc_radius, hue_mix)
 
-    def disc_wash(self, axis_x, axis_y, reach, tint):
-        self.oval_wash(axis_x, axis_y, reach, reach, tint)
+    def box_wash(self, left_x, top_y, right_x, base_y, hue_mix):
+        for sample_row in range(max(0, round(top_y * 2)), min(2048, round(base_y * 2))):
+            self.wash_span(sample_row, left_x * 2, right_x * 2, hue_mix)
 
-    def capsule(self, from_x, from_y, to_x, to_y, weight=7, tint=HUE_INK):
-        delta_x = to_x - from_x
-        delta_y = to_y - from_y
-        ratio = weight / (2 * math.hypot(delta_x, delta_y))
-        across_x = -delta_y * ratio
-        across_y = delta_x * ratio
-        ribbon = [
-            (from_x + across_x, from_y + across_y),
-            (to_x + across_x, to_y + across_y),
-            (to_x - across_x, to_y - across_y),
-            (from_x - across_x, from_y - across_y),
-        ]
-        self.poly_wash(ribbon, tint)
-        self.disc_wash(from_x, from_y, weight / 2, tint)
-        self.disc_wash(to_x, to_y, weight / 2, tint)
+    def capsule(self, start_x, start_y, end_x, end_y, pen_size=7, hue_mix=HUE_INK):
+        pen_radius = pen_size / 2
+        delta_x = end_x - start_x
+        delta_y = end_y - start_y
+        normal_factor = pen_radius / max(0.001, math.hypot(delta_x, delta_y))
+        offset_x = -delta_y * normal_factor
+        offset_y = delta_x * normal_factor
+        self.poly_wash(
+            hue_mix,
+            (start_x + offset_x, start_y + offset_y),
+            (end_x + offset_x, end_y + offset_y),
+            (end_x - offset_x, end_y - offset_y),
+            (start_x - offset_x, start_y - offset_y),
+        )
+        self.disc_wash(start_x, start_y, pen_radius, hue_mix)
+        self.disc_wash(end_x, end_y, pen_radius, hue_mix)
 
-    def ring_oval(self, axis_x, axis_y, reach_x, reach_y, tint, rim=7):
-        self.oval_wash(axis_x, axis_y, reach_x, reach_y, HUE_INK)
-        self.oval_wash(axis_x, axis_y, reach_x - rim, reach_y - rim, tint)
+    def ring_oval(self, centre_x, centre_y, radius_x, radius_y, hue_mix, rim_size=7):
+        self.oval_wash(centre_x, centre_y, radius_x, radius_y, HUE_INK)
+        self.oval_wash(centre_x, centre_y, radius_x - rim_size, radius_y - rim_size, hue_mix)
 
-    def ring_poly(self, outline, tint, rim=7):
-        self.poly_wash(outline, tint)
-        for start_vertex, end_vertex in zip(outline, outline[1:] + outline[:1]):
-            self.capsule(*start_vertex, *end_vertex, rim)
+    def ring_poly(self, hue_mix, *corners_xy, rim_size=7):
+        self.poly_wash(hue_mix, *corners_xy)
+        for edge_start, edge_end in zip(corners_xy[-1:] + corners_xy[:-1], corners_xy):
+            self.capsule(*edge_start, *edge_end, rim_size)
 
-    def speckle(self, west, north, east, south, quantity, tint):
-        scatter = random.Random(312 + west)
-        for dot_index in range(quantity):
-            dot_x = scatter.uniform(west, east)
-            dot_y = scatter.uniform(north, south)
-            self.disc_wash(dot_x, dot_y, scatter.uniform(0.6, 2), tint)
+    def speckle(self, seed_value, dot_count, left_x, top_y, right_x, base_y, hue_mix):
+        dice_roll = random.Random(seed_value)
+        for dot_index in range(dot_count):
+            dot_x = dice_roll.uniform(left_x, right_x)
+            dot_y = dice_roll.uniform(top_y, base_y)
+            self.disc_wash(dot_x, dot_y, dice_roll.uniform(0.55, 1.6), hue_mix)
+
+    def light_spill(self):
+        """Tint the fur under the scanner fan while keeping each bar legible."""
+        for sample_row in range(1420, 1724):
+            poster_y = sample_row / 2
+            left_limit = 609 - (poster_y - 710) * 208 / 152
+            right_limit = 687 + (poster_y - 756) * 6 / 94
+            for sample_x in range(round(left_limit * 2), round(right_limit * 2)):
+                if poster_y > 862 - (sample_x / 2 - 401) * 12 / 292:
+                    break
+                pixel_start = sample_row * self.row_pitch + sample_x * 3
+                for channel_number, light_value in enumerate(HUE_POOL):
+                    byte_position = pixel_start + channel_number
+                    fur_value = self.pigment_map[byte_position]
+                    self.pigment_map[byte_position] = (3 * fur_value + 2 * light_value) // 5
 
     def halve(self):
-        """Average four samples of the same channel before packing each row."""
-        print_rows = bytearray()
-        source_bytes = self.pigment
-        for upper_start in range(0, len(source_bytes), self.row_pitch * 2):
-            print_rows.append(0)
-            for pixel_start in range(upper_start, upper_start + self.row_pitch, 6):
-                for channel_index in range(pixel_start, pixel_start + 3):
-                    below_index = channel_index + self.row_pitch
-                    upper_pair = source_bytes[channel_index] + source_bytes[channel_index + 3]
-                    lower_pair = source_bytes[below_index] + source_bytes[below_index + 3]
-                    print_rows.append((upper_pair + lower_pair + 2) // 4)
-        return print_rows
+        """Gather each quartet in channel order, rounding half up."""
+        source_map = self.pigment_map
+        reduced_map = bytearray()
+        for upper_row in range(0, len(source_map), self.row_pitch * 2):
+            lower_row = upper_row + self.row_pitch
+            for column_byte in range(0, self.row_pitch, 6):
+                upper_byte = upper_row + column_byte
+                lower_byte = lower_row + column_byte
+                for channel_index in range(3):
+                    top_index = upper_byte + channel_index
+                    base_index = lower_byte + channel_index
+                    top_pair = source_map[top_index] + source_map[top_index + 3]
+                    base_pair = source_map[base_index] + source_map[base_index + 3]
+                    reduced_map.append((top_pair + base_pair + 2) // 4)
+        return reduced_map
 
     def png_bytes(self):
-        def packet(tag_bytes, contents):
-            payload_size = struct.pack(">I", len(contents))
-            checksum_bytes = struct.pack(">I", zlib.crc32(tag_bytes + contents))
-            return payload_size + tag_bytes + contents + checksum_bytes
+        def framed_block(block_kind, block_payload):
+            signed_part = block_kind + block_payload
+            payload_size = struct.pack(">I", len(block_payload))
+            checksum_word = struct.pack(">I", zlib.crc32(signed_part))
+            return payload_size + signed_part + checksum_word
 
-        file_mark = bytes.fromhex("89504e470d0a1a0a")
-        print_info = struct.pack(">IIBBBBB", 1024, 1024, 8, 2, 0, 0, 0)
-        packed_rows = zlib.compress(self.halve(), 7)
-        return file_mark + packet(b"IHDR", print_info) + packet(b"IDAT", packed_rows) + packet(b"IEND", b"")
-
-
-def paint_room(board):
-    board.box_wash(0, 0, 1024, 1024, HUE_WALL)
-    board.speckle(0, 0, 1024, 715, 940, 0xC79570)
-    board.box_wash(53, 0, 760, 68, 0xB98263)
-    board.ring_poly([(30, -9), (751, -9), (732, 52), (47, 52)], HUE_SLATE)
-    board.capsule(72, 21, 706, 21, 39)
-    board.capsule(72, 21, 706, 21, 27, HUE_PAPER)
-
-
-def paint_window(board):
-    board.box_wash(0, 103, 319, 619, HUE_INK)
-    board.box_wash(0, 111, 311, 610, HUE_SLATE)
-    board.box_wash(0, 124, 298, 598, HUE_INK)
-    board.box_wash(0, 131, 291, 590, HUE_SKY)
-    board.speckle(4, 137, 283, 422, 52, HUE_MILK)
-    board.disc_wash(101, 226, 53, HUE_MOON)
-    board.disc_wash(122, 209, 47, HUE_SKY)
-    for star_x, star_y in [(39, 319), (202, 180), (223, 312), (169, 262)]:
-        board.capsule(star_x, star_y - 8, star_x, star_y + 8, 4, HUE_MOON)
-        board.capsule(star_x - 6, star_y, star_x + 6, star_y, 4, HUE_MOON)
-
-    for block_left, roof_top in [(0, 410), (62, 351), (130, 452), (182, 386), (253, 330)]:
-        board.box_wash(block_left, roof_top, min(291, block_left + 72), 590, 0x161F3B)
-        for pane_top in range(roof_top + 16, 540, 34):
-            for pane_left in range(block_left + 11, min(280, block_left + 59), 21):
-                pane_tint = HUE_MOON if (pane_left + pane_top) % 5 < 2 else 0x384568
-                board.box_wash(pane_left, pane_top, pane_left + 10, pane_top + 16, pane_tint)
+        final_map = self.halve()
+        row_stream = bytearray()
+        for row_start in range(0, len(final_map), 3072):
+            row_stream.append(0)
+            row_stream.extend(final_map[row_start:row_start + 3072])
+        png_header = struct.pack(">IIBBBBB", 1024, 1024, 8, 2, 0, 0, 0)
+        return b"".join((
+            bytes.fromhex("89504E470D0A1A0A"),
+            framed_block(b"IHDR", png_header),
+            framed_block(b"IDAT", zlib.compress(row_stream, 7)),
+            framed_block(b"IEND", b""),
+        ))
 
 
-def paint_shelving(board):
-    board.box_wash(780, 260, 1024, 723, HUE_INK)
-    board.box_wash(789, 270, 1024, 709, 0x885554)
-    for ledge_top in [260, 446, 660]:
-        board.ring_poly([(769, ledge_top), (1031, ledge_top),
-                         (1031, ledge_top + 22), (769, ledge_top + 22)], 0xBF7957)
-
-    for item_x, wrapper_tint in zip([827, 904, 981], [HUE_HONEY, HUE_VEST, HUE_RUST]):
-        snack_profile = [
-            (item_x - 34, 311), (item_x + 32, 308), (item_x + 28, 336),
-            (item_x + 34, 445), (item_x - 33, 445), (item_x - 27, 338),
-        ]
-        board.ring_poly(snack_profile, wrapper_tint, 6)
-        for crimp_y in [325, 431]:
-            board.capsule(item_x - 23, crimp_y, item_x + 23, crimp_y - 1, 4)
-        board.disc_wash(item_x, 377, 21, HUE_MILK)
-        bottle_profile = [
-            (item_x - 16, 511), (item_x + 16, 511), (item_x + 16, 537),
-            (item_x + 30, 555), (item_x + 30, 657), (item_x - 30, 657),
-            (item_x - 30, 555), (item_x - 16, 537),
-        ]
-        board.ring_poly(bottle_profile, wrapper_tint, 6)
-        board.box_wash(item_x - 27, 573, item_x + 27, 624, HUE_MILK)
-        board.capsule(item_x - 13, 508, item_x + 13, 508, 25)
-        board.capsule(item_x - 13, 508, item_x + 13, 508, 13, HUE_EDGE)
+def paint_room(poster_sheet):
+    poster_sheet.box_wash(0, 0, 1024, 1024, HUE_WALL)
+    poster_sheet.speckle(817, 1200, 0, 0, 1024, 716, bytes.fromhex("D8A277"))
+    poster_sheet.box_wash(0, 626, 1024, 716, HUE_TRIM)
+    poster_sheet.capsule(0, 626, 1024, 626)
+    poster_sheet.ring_poly(HUE_EDGE, (95, -20), (766, -20), (729, 57), (132, 57))
+    poster_sheet.capsule(151, 24, 707, 24, 39, HUE_MILK)
+    poster_sheet.capsule(152, 21, 705, 21, 20, HUE_PAPER)
 
 
-def paint_clock(board):
-    board.disc_wash(891, 160, 85, 0xB88062)
-    board.ring_oval(885, 150, 86, 86, HUE_RUST)
-    board.ring_oval(885, 150, 72, 72, HUE_MILK, 5)
-    for hour_index in range(12):
-        tick_angle = hour_index * math.pi / 6
+def paint_window(poster_sheet):
+    poster_sheet.ring_poly(HUE_TRIM, (-10, 106), (311, 106), (311, 607), (-10, 607))
+    poster_sheet.ring_poly(HUE_SKY, (-8, 124), (293, 124), (293, 587), (-8, 587))
+    poster_sheet.speckle(31, 50, 0, 135, 282, 412, HUE_MILK)
+    poster_sheet.disc_wash(106, 236, 58, HUE_MILK)
+    poster_sheet.disc_wash(129, 215, 53, HUE_SKY)
+    for star_x, star_y in [(40, 169), (196, 268), (222, 175), (67, 349), (255, 322)]:
+        poster_sheet.capsule(star_x, star_y - 8, star_x, star_y + 8, 4, HUE_MILK)
+        poster_sheet.capsule(star_x - 6, star_y, star_x + 6, star_y, 4, HUE_MILK)
+    poster_sheet.capsule(116, 402, 116, 336, 5)
+    poster_sheet.disc_wash(116, 336, 5, HUE_BEAM)
+    for tower_x, roof_y in [(-10, 419), (75, 377), (150, 447), (221, 361)]:
+        poster_sheet.box_wash(tower_x, roof_y, tower_x + 76, 587, HUE_INK)
+        for storey_y in range(roof_y + 16, 540, 30):
+            for pane_x in range(tower_x + 11, tower_x + 66, 22):
+                pane_hue = HUE_EDGE
+                if (pane_x + storey_y) % 7 < 3:
+                    pane_hue = HUE_GOLD
+                poster_sheet.box_wash(pane_x, storey_y, pane_x + 11, storey_y + 16, pane_hue)
+
+
+def paint_shelving(poster_sheet):
+    poster_sheet.box_wash(789, 267, 1024, 712, HUE_TRIM)
+    poster_sheet.capsule(789, 267, 789, 713)
+    for rail_y in (255, 448, 656):
+        poster_sheet.ring_poly(HUE_SHADOW, (777, rail_y), (1034, rail_y),
+                               (1034, rail_y + 23), (777, rail_y + 23))
+    for snack_x, snack_hue in zip((834, 917, 1000), (HUE_GOLD, HUE_VEST, HUE_RUST)):
+        poster_sheet.ring_poly(
+            snack_hue,
+            (snack_x - 36, 305), (snack_x + 36, 305),
+            (snack_x + 31, 365), (snack_x + 37, 445),
+            (snack_x - 37, 445), (snack_x - 30, 371),
+            rim_size=5,
+        )
+        for seam_y in (320, 428):
+            poster_sheet.capsule(snack_x - 31, seam_y, snack_x + 31, seam_y, 4)
+        poster_sheet.disc_wash(snack_x, 374, 23, HUE_MILK)
+    for bottle_x, bottle_hue in zip((842, 921, 1000), (HUE_TAIL, HUE_VEST, HUE_RUST)):
+        poster_sheet.ring_poly(
+            bottle_hue,
+            (bottle_x - 15, 504), (bottle_x + 15, 504),
+            (bottle_x + 15, 538), (bottle_x + 30, 555),
+            (bottle_x + 30, 653), (bottle_x - 30, 653),
+            (bottle_x - 30, 555), (bottle_x - 15, 538),
+            rim_size=5,
+        )
+        poster_sheet.box_wash(bottle_x - 21, 492, bottle_x + 21, 511, HUE_INK)
+        poster_sheet.box_wash(bottle_x - 16, 496, bottle_x + 16, 506, HUE_GOLD)
+        poster_sheet.box_wash(bottle_x - 27, 570, bottle_x + 27, 627, HUE_MILK)
+        poster_sheet.disc_wash(bottle_x, 598, 12, bottle_hue)
+
+
+def paint_clock(poster_sheet):
+    poster_sheet.disc_wash(890, 158, 82, HUE_TRIM)
+    poster_sheet.ring_oval(885, 150, 82, 82, HUE_RUST)
+    poster_sheet.ring_oval(885, 150, 70, 70, HUE_MILK, 4)
+    for tick_number in range(12):
+        tick_angle = tick_number * math.pi / 6
         unit_x = math.cos(tick_angle)
         unit_y = math.sin(tick_angle)
-        board.capsule(885 + 54 * unit_x, 150 + 54 * unit_y,
-                      885 + 60 * unit_x, 150 + 60 * unit_y, 5)
-    board.capsule(885, 150, 885, 103, 8)
-    board.capsule(885, 150, 922, 150, 10)
-    board.disc_wash(885, 150, 10, HUE_INK)
-    board.disc_wash(885, 150, 5, HUE_RUST)
+        tick_start = 48 if tick_number % 3 == 0 else 54
+        poster_sheet.capsule(885 + tick_start * unit_x, 150 + tick_start * unit_y,
+                             885 + 59 * unit_x, 150 + 59 * unit_y, 5)
+    poster_sheet.capsule(885, 150, 885, 103, 8)
+    poster_sheet.capsule(885, 150, 921, 150, 10)
+    poster_sheet.disc_wash(885, 150, 6, HUE_RUST)
 
 
-def paint_counter(board):
-    board.box_wash(0, 708, 1024, 1024, HUE_INK)
-    board.box_wash(0, 716, 1024, 941, HUE_MILK)
-    board.box_wash(0, 949, 1024, 1024, 0x873D50)
-    board.box_wash(0, 949, 1024, 966, 0x672F48)
-    board.speckle(0, 720, 1024, 938, 355, HUE_SHADOW)
-    board.oval_wash(193, 828, 193, 32, HUE_SHADOW)
-    board.oval_wash(608, 867, 323, 61, HUE_SHADOW)
-    board.oval_wash(569, 746, 313, 42, HUE_SHADOW)
+def paint_counter(poster_sheet):
+    poster_sheet.box_wash(0, 715, 1024, 945, HUE_MILK)
+    poster_sheet.capsule(0, 715, 1024, 715)
+    poster_sheet.box_wash(0, 945, 1024, 1024, bytes.fromhex("893F50"))
+    poster_sheet.capsule(0, 945, 1024, 945, 9)
+    poster_sheet.box_wash(0, 950, 1024, 963, HUE_TRIM)
+    poster_sheet.oval_wash(174, 828, 205, 29, HUE_SHADOW)
+    poster_sheet.oval_wash(604, 860, 338, 59, HUE_SHADOW)
+    poster_sheet.oval_wash(606, 765, 316, 40, HUE_SHADOW)
 
 
-def paint_register(board):
-    receipt_edge = [
-        (101, 562), (93, 485), (75, 462), (98, 468), (115, 456),
-        (132, 465), (150, 453), (169, 462), (184, 453), (202, 479), (213, 562),
-    ]
-    board.ring_poly(receipt_edge, HUE_PAPER)
-    for mark_y in [492, 515]:
-        board.capsule(117, mark_y, 141, mark_y - 5, 5, HUE_SLATE)
-        board.capsule(141, mark_y - 5, 152, mark_y, 5, HUE_SLATE)
-        board.capsule(152, mark_y, 177, mark_y - 6, 5, HUE_SLATE)
-
-    board.ring_poly([(22, 759), (328, 759), (328, 832), (22, 832)], HUE_SLATE)
-    board.capsule(84, 801, 260, 801, 16)
-    board.ring_poly([(52, 656), (289, 656), (328, 772), (22, 772)], HUE_EDGE)
-    board.ring_poly([(49, 546), (286, 546), (291, 665), (51, 665)], HUE_SLATE)
-    board.ring_poly([(69, 565), (265, 565), (268, 644), (70, 644)], 0x91DCC0)
-    board.capsule(94, 618, 125, 584, 10, HUE_PAPER)
-    board.capsule(124, 616, 144, 594, 7, HUE_PAPER)
+def paint_register(poster_sheet):
+    # Paper trails back over a small roll.
+    poster_sheet.ring_oval(112, 488, 35, 28, HUE_SHADOW)
+    poster_sheet.ring_poly(HUE_PAPER, (81, 477), (97, 461), (198, 461),
+                           (222, 482), (232, 571), (128, 571), (116, 490), (106, 477))
+    for mark_y in (498, 519):
+        poster_sheet.capsule(143, mark_y, 164, mark_y - 3, 5, HUE_SLATE)
+        poster_sheet.capsule(164, mark_y - 3, 176, mark_y + 2, 5, HUE_SLATE)
+        poster_sheet.capsule(176, mark_y + 2, 199, mark_y - 2, 5, HUE_SLATE)
+    poster_sheet.ring_poly(HUE_EDGE, (24, 764), (328, 764), (328, 831), (24, 831))
+    poster_sheet.capsule(81, 800, 268, 800, 14)
+    poster_sheet.ring_poly(HUE_SLATE, (24, 768), (59, 652), (291, 652), (328, 768))
+    poster_sheet.ring_poly(HUE_EDGE, (48, 548), (299, 548), (291, 658), (59, 658))
+    poster_sheet.ring_poly(HUE_MINT, (69, 569), (277, 569), (273, 637), (75, 637))
+    poster_sheet.capsule(98, 614, 126, 586, 10, HUE_PAPER)
+    poster_sheet.capsule(125, 615, 145, 595, 7, HUE_PAPER)
     for key_row in range(2):
-        key_top = 682 + key_row * 40
-        for key_column in range(5):
-            key_left = 62 + key_column * 46
-            key_tint = HUE_MILK
-            if key_column == 4:
-                key_tint = [HUE_TAIL, HUE_VEST][key_row]
-            board.ring_poly([(key_left, key_top), (key_left + 34, key_top),
-                             (key_left + 37, key_top + 24), (key_left - 3, key_top + 24)], key_tint, 5)
+        key_y = 684 + 44 * key_row
+        for key_index in range(5):
+            key_x = 72 + key_index * 51
+            key_hue = HUE_MILK
+            if key_index == 4:
+                key_hue = (HUE_TAIL, HUE_VEST)[key_row]
+            poster_sheet.ring_poly(key_hue, (key_x - 18, key_y - 11), (key_x + 18, key_y - 11),
+                                   (key_x + 20, key_y + 15), (key_x - 20, key_y + 15), rim_size=5)
 
 
-def paint_cat(board):
-    # The waistcoat peeks out below the chin.
-    board.ring_poly([(347, 714), (365, 618), (422, 552), (674, 540),
-                     (735, 590), (788, 714)], HUE_VEST)
-    board.ring_poly([(484, 566), (622, 572), (562, 689)], HUE_MILK)
-    board.capsule(562, 690, 562, 711, 6)
-    board.ring_poly([(442, 651), (516, 641), (521, 680), (447, 690)], HUE_MILK, 6)
-
-    head_centre_x = 547
-    head_centre_y = 422
-    left_peak = [(326, 379), (339, 174), (351, 163), (480, 267)]
-    right_peak = [(595, 263), (702, 196), (741, 215), (765, 388)]
-    for ear_shape in [left_peak, right_peak]:
-        board.ring_poly(ear_shape, HUE_TAIL, 9)
-    board.ring_poly([(355, 329), (362, 212), (437, 278)], HUE_ROSE, 6)
-    board.ring_oval(head_centre_x, head_centre_y, 238, 188, HUE_TAIL, 9)
-    board.poly_wash([(330, 385), (334, 327), (448, 258), (477, 273)], HUE_TAIL)
-    board.poly_wash([(605, 273), (691, 218), (757, 356)], HUE_TAIL)
-    board.ring_poly([(681, 215), (713, 200), (748, 210), (800, 297),
-                     (794, 319), (777, 321), (706, 279)], HUE_TAIL, 8)
-    board.poly_wash([(707, 235), (763, 294), (717, 272)], HUE_ROSE)
-
-    for stripe_left, stripe_end in [(476, 296), (527, 323), (580, 297)]:
-        stripe_top = 245 + abs(stripe_left - 527) * 0.24
-        board.poly_wash([(stripe_left, stripe_top), (stripe_left + 37, stripe_top - 1),
-                         (stripe_left + 23, stripe_end), (stripe_left + 13, stripe_end)], HUE_FUR)
-    for cheek_x, inward_step in [(321, 1), (773, -1)]:
-        for cheek_y in [413, 454]:
-            board.poly_wash([(cheek_x, cheek_y), (cheek_x + inward_step * 58, cheek_y + 14),
-                             (cheek_x + inward_step * 6, cheek_y + 33)], HUE_FUR)
-
-    for gaze_x, tilt_sign in [(452, 1), (643, -1)]:
-        board.oval_wash(gaze_x, 435, 64, 37, 0xB48798)
-        board.ring_oval(gaze_x, 404, 67, 53, HUE_MILK)
-        board.oval_wash(gaze_x + tilt_sign * 13, 430, 14, 21, HUE_INK)
-        lid_left = 398 + tilt_sign * 9
-        lid_right = 398 - tilt_sign * 9
-        board.poly_wash([(gaze_x - 72, 345), (gaze_x + 72, 345),
-                         (gaze_x + 72, lid_right), (gaze_x - 72, lid_left)], HUE_TAIL)
-        board.capsule(gaze_x - 70, lid_left, gaze_x + 70, lid_right, 10)
-        board.capsule(gaze_x - 31, 349 + tilt_sign * 9, gaze_x + 24, 349 - tilt_sign * 9, 9)
-        board.capsule(gaze_x - 20, 478, gaze_x + 14, 480, 4, HUE_FUR)
-
-    board.oval_wash(547, 530, 112, 66, HUE_MILK)
-    board.ring_poly([(525, 478), (569, 478), (549, 497)], HUE_ROSE, 6)
-    board.capsule(521, 532, 573, 532, 7)
-    for side_sign in [-1, 1]:
-        for spot_x, spot_y in [(58, 509), (74, 520), (54, 528)]:
-            board.disc_wash(547 + side_sign * spot_x, spot_y, 3.5, HUE_COCOA)
+def paint_cat(poster_sheet):
+    poster_sheet.ring_poly(HUE_VEST, (335, 717), (365, 602), (457, 534),
+                           (674, 535), (781, 605), (837, 717))
+    poster_sheet.ring_poly(HUE_MILK, (498, 584), (656, 577), (576, 690))
+    poster_sheet.capsule(576, 690, 576, 714, 5)
+    poster_sheet.ring_poly(HUE_MILK, (439, 647), (520, 635), (527, 676), (446, 688), rim_size=5)
+    head_centre_x = 550
+    head_centre_y = 425
+    poster_sheet.ring_poly(HUE_TAIL, (332, 367), (351, 152), (364, 137), (380, 143), (512, 263))
+    poster_sheet.ring_poly(HUE_EAR, (367, 313), (375, 188), (462, 270), rim_size=5)
+    poster_sheet.ring_poly(HUE_TAIL, (567, 257), (708, 179), (746, 192), (755, 367))
+    poster_sheet.ring_poly(HUE_EAR, (630, 260), (710, 210), (728, 317), rim_size=5)
+    poster_sheet.ring_oval(head_centre_x, head_centre_y, 238, 188, HUE_TAIL)
+    poster_sheet.ring_poly(HUE_TAIL, (696, 188), (721, 176), (750, 192),
+                           (813, 312), (812, 331), (791, 338), (721, 300))
+    poster_sheet.poly_wash(HUE_EAR, (723, 235), (783, 316), (741, 293))
+    for stripe_x, stripe_y, stripe_tip in [(492, 252, 302), (550, 245, 321), (608, 252, 299)]:
+        poster_sheet.poly_wash(HUE_TABBY, (stripe_x - 17, stripe_y + 4),
+                              (stripe_x + 17, stripe_y + 4), (stripe_x, stripe_tip))
+    for cheek_side in (-1, 1):
+        cheek_x = 550 + cheek_side * 222
+        poster_sheet.poly_wash(HUE_TABBY, (cheek_x, 425), (cheek_x, 454), (cheek_x - cheek_side * 60, 447))
+        poster_sheet.poly_wash(HUE_TABBY, (cheek_x - cheek_side * 9, 471),
+                              (cheek_x - cheek_side * 21, 494), (cheek_x - cheek_side * 64, 480))
+        eye_x = 550 + cheek_side * 96
+        poster_sheet.oval_wash(eye_x, 437, 67, 38, HUE_BAGS)
+        poster_sheet.ring_oval(eye_x, 400, 68, 56, HUE_MILK)
+        pupil_x = eye_x - cheek_side * 14
+        poster_sheet.oval_wash(pupil_x, 424, 15, 25, HUE_INK)
+        poster_sheet.box_wash(eye_x - 70, 342, eye_x + 70, 406, HUE_TAIL)
+        poster_sheet.capsule(eye_x - 73, 405, eye_x + 73, 405, 10)
+        poster_sheet.capsule(eye_x - cheek_side * 38, 346, eye_x + cheek_side * 16, 362, 9)
+        poster_sheet.oval_wash(550 + cheek_side * 38, 514, 66, 47, HUE_MILK)
+        for freckle_x, freckle_y in [(57, 504), (77, 514), (53, 524)]:
+            poster_sheet.disc_wash(550 + cheek_side * freckle_x, freckle_y, 3.5, HUE_BARS)
         for whisker_index in range(3):
-            whisker_y = 494 + whisker_index * 21
-            board.capsule(547 + side_sign * 133, whisker_y,
-                          547 + side_sign * 264, whisker_y + 28 * (whisker_index - 1), 5)
-
-    # A bent wrist bears the weight of the whole night shift.
-    board.capsule(373, 708, 393, 553, 107)
-    board.capsule(373, 708, 393, 553, 92, HUE_TAIL)
-    board.ring_oval(383, 532, 69, 77, HUE_TAIL)
-    board.oval_wash(392, 590, 40, 56, HUE_TAIL)
-    board.capsule(354, 469, 358, 493, 6)
-    board.capsule(391, 462, 391, 488, 6)
-    for band_y in [642, 676]:
-        board.poly_wash([(342, band_y), (390, band_y + 17), (338, band_y + 23)], HUE_FUR)
-
-
-def paint_tail(board):
-    """Trace the bend from the hip round to the narrow end on the laminate."""
-    spine_samples = []
-    for step_index in range(81):
-        bend_angle = math.pi * step_index / 80
-        bend_x = 778 + 131 * math.sin(bend_angle)
-        bend_y = 755 - 101 * math.cos(bend_angle)
-        spine_samples.append((bend_x, bend_y, 64 - step_index / 16))
-    for step_index in range(1, 145):
-        travel_ratio = step_index / 144
-        sweep_x = 778 - 463 * travel_ratio
-        sweep_y = 856 + 10 * travel_ratio
-        brush_size = 59 - 38 * travel_ratio ** 3
-        spine_samples.append((sweep_x, sweep_y, brush_size))
-    for outer_extra, tail_tint in [(8, HUE_INK), (0, HUE_TAIL)]:
-        for sample_x, sample_y, brush_size in spine_samples:
-            board.disc_wash(sample_x, sample_y, brush_size + outer_extra, tail_tint)
-
-    for stripe_left in [424, 487, 550, 613]:
-        travel_ratio = (778 - stripe_left) / 463
-        centre_level = 856 + 10 * travel_ratio
-        stripe_half = 59 - 38 * travel_ratio ** 3
-        stripe_top = centre_level - stripe_half
-        stripe_base = centre_level + stripe_half
-        board.poly_wash([(stripe_left, stripe_top), (stripe_left + 37, stripe_top - 4),
-                         (stripe_left + 29, centre_level), (stripe_left + 39, stripe_base + 3),
-                         (stripe_left + 4, stripe_base), (stripe_left - 4, centre_level)], HUE_COCOA)
+            whisker_y = 500 + 17 * whisker_index
+            poster_sheet.capsule(550 + cheek_side * 114, whisker_y,
+                                 550 + cheek_side * 252, 475 + 45 * whisker_index, 5)
+    poster_sheet.ring_poly(HUE_EAR, (529, 478), (571, 478), (550, 498), rim_size=6)
+    poster_sheet.capsule(550, 498, 550, 536, 5)
+    poster_sheet.capsule(522, 536, 578, 536, 6)
+    # The elbow takes the weight of the whole shift.
+    poster_sheet.capsule(389, 564, 370, 718, 117)
+    poster_sheet.capsule(389, 564, 370, 718, 103, HUE_TAIL)
+    poster_sheet.ring_oval(386, 536, 71, 74, HUE_TAIL)
+    poster_sheet.oval_wash(385, 588, 44, 34, HUE_TAIL)
+    poster_sheet.capsule(361, 475, 362, 501, 6)
+    poster_sheet.capsule(397, 470, 395, 495, 6)
+    poster_sheet.poly_wash(HUE_TABBY, (329, 627), (327, 651), (374, 641))
+    poster_sheet.poly_wash(HUE_TABBY, (324, 670), (322, 694), (368, 684))
 
 
-def cast_beam(board):
-    """Let the bands show through the light all the way to the scan line."""
-    beam_outline = [(624, 664), (697, 707), (671, 856), (397, 866)]
-    beam_mask = Sheet()
-    beam_mask.poly_wash(beam_outline, HUE_PAPER)
-    light_channels = (255, 150, 165)
-    for sample_row in range(1328, 1732):
-        row_origin = sample_row * board.row_pitch
-        for sample_column in range(794, 1394):
-            pixel_start = row_origin + sample_column * 3
-            if not beam_mask.pigment[pixel_start]:
-                continue
-            for channel_offset, light_value in enumerate(light_channels):
-                byte_index = pixel_start + channel_offset
-                surface_value = board.pigment[byte_index]
-                board.pigment[byte_index] = (surface_value * 3 + light_value * 2) // 5
+def paint_tail(poster_sheet):
+    # Turn the bend first, then let the brush run out toward the till.
+    brush_track = []
+    for arc_step in range(101):
+        arc_angle = -1.57 + arc_step * 0.0314
+        brush_track.append((805 + 95 * math.cos(arc_angle), 759 + 95 * math.sin(arc_angle), 56))
+    for run_step in range(496):
+        progress_ratio = run_step / 495
+        track_y = 854 + 11 * progress_ratio
+        brush_track.append((805 - run_step, track_y, 56 - 34 * progress_ratio ** 3))
+    for extra_rim, fur_hue in [(7, HUE_INK), (0, HUE_TAIL)]:
+        for track_x, track_y, track_radius in brush_track:
+            poster_sheet.disc_wash(track_x, track_y, track_radius + extra_rim, fur_hue)
+    for stripe_left in (427, 491, 555, 619):
+        stripe_mid = 854 + (805 - stripe_left) / 45
+        stripe_span = 56 - 34 * ((805 - stripe_left) / 495) ** 3
+        poster_sheet.poly_wash(HUE_BARS, (stripe_left, stripe_mid - stripe_span),
+                              (stripe_left + 35, stripe_mid - stripe_span - 4),
+                              (stripe_left + 46, stripe_mid),
+                              (stripe_left + 36, stripe_mid + stripe_span + 2),
+                              (stripe_left, stripe_mid + stripe_span), (stripe_left + 9, stripe_mid))
 
 
-def paint_scanner(board):
-    board.capsule(707, 633, 788, 689, 116)
-    board.capsule(707, 633, 788, 689, 101, HUE_TAIL)
-    board.capsule(688, 649, 797, 724, 61)
-    board.capsule(688, 649, 797, 724, 43, 0x464059)
-    board.ring_oval(784, 695, 49, 55, HUE_TAIL)
-    board.capsule(745, 675, 771, 685, 6)
-    board.capsule(744, 706, 767, 714, 6)
-    cast_beam(board)
-    board.ring_poly([(592, 667), (648, 585), (678, 579), (751, 625),
-                     (747, 653), (700, 728)], 0x393449, 9)
-    board.capsule(660, 603, 723, 644, 10, HUE_SLATE)
-    board.capsule(614, 658, 694, 705, 26)
-    board.capsule(614, 658, 694, 705, 13, HUE_LASER)
-    board.capsule(397, 866, 671, 856, 19, HUE_LASER)
-    board.capsule(397, 866, 671, 856, 6, HUE_PAPER)
+def paint_scanner(poster_sheet):
+    poster_sheet.light_spill()
+    poster_sheet.poly_wash(HUE_POOL, (609, 710), (687, 756), (690, 792), (497, 792))
+    poster_sheet.capsule(401, 862, 693, 850, 16, HUE_BEAM)
+    poster_sheet.capsule(401, 862, 693, 850, 5, bytes.fromhex("FFFFFF"))
+    poster_sheet.capsule(703, 651, 812, 721, 64)
+    poster_sheet.capsule(703, 651, 812, 721, 48, HUE_EDGE)
+    poster_sheet.ring_oval(776, 688, 62, 60, HUE_TAIL)
+    for finger_y in (671, 697):
+        poster_sheet.capsule(720, finger_y, 749, finger_y + 5, 6)
+    poster_sheet.ring_poly(HUE_EDGE, (592, 704), (650, 614), (687, 599),
+                           (739, 633), (738, 676), (687, 766))
+    poster_sheet.ring_poly(HUE_INK, (590, 704), (607, 677), (704, 739), (687, 766))
+    poster_sheet.capsule(611, 704, 678, 747, 12, HUE_BEAM)
+    poster_sheet.capsule(659, 633, 682, 622, 8, HUE_SLATE)
 
 
 def build_picture():
-    board = Sheet()
-    paint_room(board)
-    paint_window(board)
-    paint_shelving(board)
-    paint_clock(board)
-    paint_counter(board)
-    paint_tail(board)
-    paint_cat(board)
-    paint_register(board)
-    paint_scanner(board)
-    return board.png_bytes()
+    poster_sheet = Sheet()
+    paint_room(poster_sheet)
+    paint_window(poster_sheet)
+    paint_shelving(poster_sheet)
+    paint_clock(poster_sheet)
+    paint_counter(poster_sheet)
+    paint_cat(poster_sheet)
+    paint_register(poster_sheet)
+    paint_tail(poster_sheet)
+    paint_scanner(poster_sheet)
+    return poster_sheet.png_bytes()
 
 
-def store_picture(png_data):
-    for target_folder in [Path("/output"), Path("output")]:
+def store_picture(encoded_poster):
+    for target_folder in (Path("/output"), Path("output")):
         try:
             target_folder.mkdir(parents=True, exist_ok=True)
-            destination_path = target_folder / "entry.png"
-            destination_path.write_bytes(png_data)
-            return
+            target_file = target_folder / "entry.png"
+            target_file.write_bytes(encoded_poster)
+            return target_file
         except OSError:
             if not target_folder.is_absolute():
                 raise
 
 
 if __name__ == "__main__":
-    store_picture(build_picture())
+    print(store_picture(build_picture()))
